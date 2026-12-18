@@ -87,6 +87,17 @@ Diğer kontroller:
 - [ ] "WhatsApp ile gönder" özet metinle WhatsApp'ı açıyor.
 - [ ] Yanlış şifreyle giriş Türkçe hata veriyor; aynı kullanıcı adıyla ikinci kayıt "alınmış" diyor.
 
+## Izin ozelligi: once migration-izin.sql calistirilir
+
+Her gün satırındaki "İzinli" tiki için veritabanına yeni bir sütun eklenir. Sıra önemli: ÖNCE veritabanı, SONRA yeni dosyalar GitHub'a yüklenir. Mevcut kayıtlar silinmez, değişmez.
+
+1. **Yedek al:** Supabase > **Database** > **Backups**, veya **Table Editor** > `entries` > **Export to CSV**.
+2. **SQL Editor** > **New query**. `migration-izin.sql` dosyasının tamamını yapıştır, **Run** de. "Success" yazmalı (tekrar çalıştırmak güvenlidir).
+3. Sonra GitHub'a şu dosyaları yeniden yükle: `app.js`, `calc.js`, `styles.css`, `sw.js`. Telefonlarda uygulama bir kez kapatılıp açılınca yeni sürüm gelir.
+4. Kontrol: bir günde "İzinli" tikle; saatler silinir, normal sütunu "İzinli" yazar, 0 normal / 0 mesai sayılır. Sayfayı yenileyince tik duruyor olmalı.
+
+Migration çalıştırılmadan yeni `app.js` yüklenirse uygulama "Veritabanı henüz güncellenmemiş: migration-izin.sql çalıştırılmalı" mesajını gösterir. Kontrol hesapları da izin sütununu okuduğu için aynı mesajı görür.
+
 ## h) Yedek ve güvenlik
 
 - **Yedek:** Supabase > **Table Editor** > ilgili tablo > **Export to CSV** (her ay sonu `entries`, `approvals`, `profiles` için). Ücretli planda otomatik yedek vardır; ücretsizde elle dışa aktar.

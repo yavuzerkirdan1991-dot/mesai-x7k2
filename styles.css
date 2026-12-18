@@ -47,6 +47,7 @@ label.f{display:block;font-size:12px;font-weight:600;color:var(--muted);margin:1
 .mbar h2{font-size:21px;text-align:center;flex:1}
 .mbar .nav{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:20px}
 .sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
+.sum.q{grid-template-columns:repeat(2,1fr)}
 .s{border-radius:14px;padding:10px 12px;background:var(--card);border:1px solid var(--line)}
 .s small{display:block;font-size:11px;font-weight:600;color:var(--muted)}
 .s b{font-family:var(--display);font-size:20px;display:block;margin-top:2px;white-space:nowrap}
@@ -66,6 +67,13 @@ label.f{display:block;font-size:12px;font-weight:600;color:var(--muted);margin:1
 .row input[disabled]{opacity:.75}
 .v{text-align:right;font-size:14px;font-weight:600}.v.e{color:var(--line);font-weight:400}
 .v.n{color:var(--n)}.v.m{color:var(--m)}
+.izin{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0 0 58px;font-size:13px}
+.izin label{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 10px;border:1px solid var(--line);border-radius:99px;background:var(--bg);cursor:pointer;font-weight:600}
+.izin label:has(input:checked){background:var(--n-soft);border-color:transparent;color:var(--n)}
+.izin input{width:18px;height:18px;margin:0;accent-color:var(--n)}
+.izin .izn{color:var(--muted);font-size:12px}
+.v.iz{color:var(--n);font-weight:600}
+.row.izin-on .tick label,.row.izin-on .tick .pick{display:none}
 .tick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0 0 58px;font-size:13px}
 .tick .hn{font-weight:600;color:var(--m);width:100%;font-size:12px}
 .tick label{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:0 10px;border:1px solid var(--line);border-radius:99px;background:var(--bg);cursor:pointer;font-weight:600}
@@ -114,7 +122,7 @@ label.f{display:block;font-size:12px;font-weight:600;color:var(--muted);margin:1
 .hide{display:none!important}
 @media (max-width:560px){
   .cols,.row .main{grid-template-columns:42px minmax(0,1fr) minmax(0,1fr) 54px 54px;gap:5px}
-  .tick{padding-left:0}
+  .tick,.izin{padding-left:0}
   .page{padding:22px 14px}
 }
 /* Print: only the report is printed (browser "Save as PDF" keeps Turkish characters). */

@@ -18,6 +18,8 @@ create table if not exists public.entries (
   updated_at     timestamptz not null default now(),
   primary key (user_id, work_date)
 );
+-- Leave (izin) day: is_leave = true, start/end NULL. Same as migration-izin.sql for existing installs.
+alter table public.entries add column if not exists is_leave boolean not null default false;
 
 create table if not exists public.approvals (
   user_id     uuid not null references auth.users(id) on delete cascade,

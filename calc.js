@@ -12,6 +12,7 @@
    - Weekday public holiday: choice 'mesai' -> whole span overtime, no tolerance;
        choice 'normal' -> like a normal day; no choice -> counted as a normal day and belirsiz = true.
    - tatilM = part of overtime paid at 100% (all Sunday overtime, all overtime on a public holiday).
+   - Leave (izin, 6th argument true): whole day off, all zeros, belirsiz = false, izin = true; times and holiday are ignored.
    - top = counted span (after tolerance snapping). No lunch deduction. */
 (function (root, factory) {
   if (typeof module === "object" && module.exports) module.exports = factory();
@@ -37,7 +38,8 @@
     return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay();
   }
 
-  function calc(date, start, end, holidayName, holidayChoice) {
+  function calc(date, start, end, holidayName, holidayChoice, leave) {
+    if (leave) return { top: 0, normal: 0, mesai: 0, tatilM: 0, belirsiz: false, izin: true };
     var a = toMin(start), b = toMin(end);
     if (a === null || b === null) return null;
     if (b <= a) b += 1440;

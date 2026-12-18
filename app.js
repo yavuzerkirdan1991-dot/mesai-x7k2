@@ -45,6 +45,7 @@
     if (code === "email_address_invalid" || /email address.*invalid/i.test(msg)) return "Kayıt kabul edilmedi: Supabase sahte e-posta alanını reddetmiş olabilir. Yöneticiye haber ver (KURULUM.md, 'Sorun giderme').";
     if (code === "email_not_confirmed" || /email not confirmed/i.test(msg)) return "Hesap onay bekliyor. Yöneticiye haber ver (Supabase'te e-posta onayı kapalı olmalı).";
     if (/failed to fetch|networkerror|network request failed|load failed/i.test(msg) || err.name === "AuthRetryableFetchError") return "Sunucuya ulaşılamadı. İnternet bağlantını kontrol et.";
+    if (code === "42703" || /is_leave/i.test(msg)) return "Veritabanı henüz güncellenmemiş: yönetici önce migration-izin.sql dosyasını Supabase SQL Editor'de çalıştırmalı (KURULUM.md, 'İzin özelliği').";
     if (code === "42501" || /row-level security|permission denied/i.test(msg)) return "Bu işlem için yetkin yok (ay onaylanmış olabilir).";
     return "Bir hata oluştu: " + msg;
   }
@@ -70,15 +71,16 @@
     var n = daysIn(), E = st.data[uid] || {}, out = [];
     for (var d = 1; d <= n; d++) {
       var k = isoD(st.y, st.m, d), w = C.dayOfWeek(k), hol = st.holidays[k] || "", v = E[k] || null;
-      var h = v ? C.calc(k, v.s, v.e, hol, v.c || null) : null;
+      var h = v ? C.calc(k, v.s, v.e, hol, v.c || null, !!v.l) : null;
       out.push({ d: d, k: k, w: w, hol: hol, v: v, h: h });
     }
     return out;
   }
   function totalsOf(rows) {
-    var t = { gun: 0, normal: 0, mesai: 0, tatilM: 0, belirsiz: 0 };
+    var t = { gun: 0, normal: 0, mesai: 0, tatilM: 0, belirsiz: 0, izin: 0 };
     rows.forEach(function (x) {
       if (!x.h) return;
+      if (x.h.izin) { t.izin++; return; }
       t.gun++; t.normal += x.h.normal; t.mesai += x.h.mesai; t.tatilM += x.h.tatilM; if (x.h.belirsiz) t.belirsiz++;
     });
     return t;
@@ -87,7 +89,7 @@
   async function loadMonth() {
     var token = ++st.loadToken;
     var first = isoD(st.y, st.m, 1), last = isoD(st.y, st.m, daysIn()), mk = monthKey();
-    var q = sb.from("entries").select("user_id,work_date,start_time,end_time,holiday_choice").gte("work_date", first).lte("work_date", last);
+    var q = sb.from("entries").select("user_id,work_date,start_time,end_time,holiday_choice,is_leave").gte("work_date", first).lte("work_date", last);
     var a = sb.from("approvals").select("user_id").eq("month", mk);
     if (!isControl()) { q = q.eq("user_id", st.user.id); a = a.eq("user_id", st.user.id); }
     var res = await Promise.all([q, a]);
@@ -97,7 +99,7 @@
     st.data = {}; st.saved = {}; st.approved = {};
     res[0].data.forEach(function (r) {
       var D = st.data[r.user_id] || (st.data[r.user_id] = {});
-      D[r.work_date] = { s: t5(r.start_time), e: t5(r.end_time), c: r.holiday_choice || null };
+      D[r.work_date] = { s: t5(r.start_time), e: t5(r.end_time), c: r.holiday_choice || null, l: !!r.is_leave };
       st.saved[r.user_id + "|" + r.work_date] = true;
     });
     res[1].data.forEach(function (r) { st.approved[r.user_id] = true; });
@@ -139,7 +141,7 @@
   async function saveEntry(k) {
     var uid = st.user.id, v = (st.data[uid] || {})[k], key = uid + "|" + k;
     try {
-      if (!v || (!v.s && !v.e)) {
+      if (!v || (!v.s && !v.e && !v.l)) {
         if (!st.saved[key]) { setStatus(""); return; }
         var del = await sb.from("entries").delete().eq("user_id", uid).eq("work_date", k).select("work_date");
         if (del.error) throw del.error;
@@ -147,8 +149,8 @@
         delete st.saved[key];
       } else {
         var up = await sb.from("entries").upsert({
-          user_id: uid, work_date: k, start_time: v.s || null, end_time: v.e || null,
-          holiday_choice: v.c || null, updated_at: new Date().toISOString()
+          user_id: uid, work_date: k, start_time: v.l ? null : (v.s || null), end_time: v.l ? null : (v.e || null),
+          holiday_choice: v.l ? null : (v.c || null), is_leave: !!v.l, updated_at: new Date().toISOString()
         }, { onConflict: "user_id,work_date" }).select("work_date");
         if (up.error) throw up.error;
         if (!up.data || !up.data.length) throw { message: "row-level security: kaydedilemedi" };
@@ -228,31 +230,33 @@
       '</h2><button class="nav" id="nx" type="button" aria-label="Sonraki ay">›</button></div>';
   };
   function ozet(t) {
-    return '<div class="sum"><div class="s n"><small>NORMAL ÇALIŞMA</small><b>' + saUzun(t.normal) + "</b></div>" +
+    return '<div class="sum q"><div class="s n"><small>NORMAL ÇALIŞMA</small><b>' + saUzun(t.normal) + "</b></div>" +
       '<div class="s m"><small>MESAİ</small><b>' + saUzun(t.mesai) + "</b></div>" +
-      '<div class="s"><small>ÇALIŞILAN GÜN</small><b>' + t.gun + "</b></div></div>" +
+      '<div class="s"><small>ÇALIŞILAN GÜN</small><b>' + t.gun + "</b></div>" +
+      '<div class="s"><small>İZİNLİ GÜN</small><b>' + t.izin + "</b></div></div>" +
       '<p class="rule">Hafta içi 08.00-17.30 normal çalışma; öncesi ve sonrası mesai (07.45 giriş ve 17.35 çıkışa kadar tolerans). Cumartesi ve pazar günü tamamı mesai. Mesainin ' +
       saUzun(t.tatilM) + " kadarı pazar / resmi tatil mesaisi (%100)." +
       (t.belirsiz ? ' <b style="color:var(--warn)">' + t.belirsiz + " tatil gününde tik seçilmedi, normal sayıldı.</b>" : "") + "</p>";
   }
-  function pickShown(x) { return x.w >= 1 && x.w <= 5 && x.hol && x.h && !(x.v && x.v.c); }
+  function pickShown(x) { return x.w >= 1 && x.w <= 5 && x.hol && x.h && !x.h.izin && !(x.v && x.v.c); }
   function gunSatiri(x, editable) {
     var today = isoD(now.getFullYear(), now.getMonth(), now.getDate()), hafta = x.w === 0 || x.w === 6, hici = !hafta;
-    var v = x.v || { s: "", e: "", c: null }, dis = editable ? "" : " disabled", tik = "";
+    var v = x.v || { s: "", e: "", c: null, l: false }, dis = editable ? "" : " disabled", tik = "", iz = !!v.l, disT = (editable && !iz) ? "" : " disabled";
     if (x.hol) {
       tik = '<div class="tick"><span class="hn">Resmi tatil: ' + esc(x.hol) + "</span>" +
-        (hici ? '<label class="nn"><input type="radio" name="t' + x.d + '" data-c="normal"' + (v.c === "normal" ? " checked" : "") + dis + "> Normal çalışma</label>" +
-          '<label><input type="radio" name="t' + x.d + '" data-c="mesai"' + (v.c === "mesai" ? " checked" : "") + dis + "> Mesai</label>" +
+        (hici ? '<label class="nn"><input type="radio" name="t' + x.d + '" data-c="normal"' + (v.c === "normal" ? " checked" : "") + disT + "> Normal çalışma</label>" +
+          '<label><input type="radio" name="t' + x.d + '" data-c="mesai"' + (v.c === "mesai" ? " checked" : "") + disT + "> Mesai</label>" +
           '<span class="pick"' + (pickShown(x) ? "" : " hidden") + ">Tik seç</span>"
           : '<span class="muted">Hafta sonuna denk geldi, tamamı mesai.</span>') + "</div>";
     }
     var h = x.h;
-    return '<div class="row' + (hafta ? " we" : "") + (x.hol ? " hol" : "") + (x.k === today ? " today" : "") + '" data-k="' + x.k + '">' +
+    return '<div class="row' + (iz ? " izin-on" : "") + (hafta ? " we" : "") + (x.hol ? " hol" : "") + (x.k === today ? " today" : "") + '" data-k="' + x.k + '">' +
       '<div class="main"><div class="d"><b>' + x.d + "</b><span>" + GUN[x.w] + "</span></div>" +
-      '<input type="time" data-f="s" value="' + esc(v.s) + '"' + dis + ' aria-label="' + x.d + " " + AYLAR[st.m] + ' giriş">' +
-      '<input type="time" data-f="e" value="' + esc(v.e) + '"' + dis + ' aria-label="' + x.d + " " + AYLAR[st.m] + ' çıkış">' +
-      '<div class="v n ' + (h && h.normal ? "" : "e") + '" data-o="n">' + (h && h.normal ? sa(h.normal) : "–") + "</div>" +
-      '<div class="v m ' + (h && h.mesai ? "" : "e") + '" data-o="m">' + (h && h.mesai ? sa(h.mesai) : "–") + "</div></div>" + tik + "</div>";
+      '<input type="time" data-f="s" value="' + esc(v.s) + '"' + disT + ' aria-label="' + x.d + " " + AYLAR[st.m] + ' giriş">' +
+      '<input type="time" data-f="e" value="' + esc(v.e) + '"' + disT + ' aria-label="' + x.d + " " + AYLAR[st.m] + ' çıkış">' +
+      '<div class="v n ' + (iz ? "iz" : (h && h.normal ? "" : "e")) + '" data-o="n">' + (iz ? "İzinli" : (h && h.normal ? sa(h.normal) : "–")) + "</div>" +
+      '<div class="v m ' + (h && h.mesai ? "" : "e") + '" data-o="m">' + (h && h.mesai ? sa(h.mesai) : "–") + "</div></div>" +
+      '<div class="izin"><label><input type="checkbox" data-l="1"' + (iz ? " checked" : "") + dis + '> İzinli</label><span class="izn">İşaretlersen o günün saatleri silinir.</span></div>' + tik + "</div>";
   }
   function gunListesi(rows, editable) {
     return '<div class="list"><div class="cols"><span>Gün</span><span>Giriş</span><span>Çıkış</span><span>Normal</span><span>Mesai</span></div>' +
@@ -282,19 +286,19 @@
       $("onz").onclick = function () { onizle([c.id]); };
     } else {
       var lines = st.profiles.map(function (c) { return { c: c, t: totalsOf(rowsOf(c.id)), oy: !!st.approved[c.id] }; });
-      var S = { normal: 0, mesai: 0, tatilM: 0, gun: 0 }, bek = 0;
-      lines.forEach(function (x) { S.normal += x.t.normal; S.mesai += x.t.mesai; S.tatilM += x.t.tatilM; S.gun += x.t.gun; if (x.t.gun && !x.oy) bek++; });
+      var S = { normal: 0, mesai: 0, tatilM: 0, gun: 0, izin: 0 }, bek = 0;
+      lines.forEach(function (x) { S.normal += x.t.normal; S.mesai += x.t.mesai; S.tatilM += x.t.tatilM; S.gun += x.t.gun; S.izin += x.t.izin; if ((x.t.gun || x.t.izin) && !x.oy) bek++; });
       app.innerHTML = ust + aySecici() +
         '<div class="sum"><div class="s"><small>ÇALIŞAN</small><b>' + lines.length + '</b></div><div class="s m"><small>TOPLAM MESAİ</small><b>' + saUzun(S.mesai) +
         '</b></div><div class="s"><small>ONAY BEKLEYEN</small><b>' + bek + "</b></div></div>" +
-        (lines.length ? '<div class="tblw"><table class="tbl"><thead><tr><th>Çalışan</th><th>Gün</th><th>Normal</th><th>Mesai</th><th>%100 mesai</th><th>Durum</th><th></th></tr></thead><tbody>' +
+        (lines.length ? '<div class="tblw"><table class="tbl"><thead><tr><th>Çalışan</th><th>Gün</th><th>İzin</th><th>Normal</th><th>Mesai</th><th>%100 mesai</th><th>Durum</th><th></th></tr></thead><tbody>' +
           lines.map(function (x) {
-            return '<tr><td class="nm"><b>' + esc(x.c.full_name) + "</b><span>@" + esc(x.c.username) + "</span></td><td>" + x.t.gun + "</td><td>" + saUzun(x.t.normal) +
+            return '<tr><td class="nm"><b>' + esc(x.c.full_name) + "</b><span>@" + esc(x.c.username) + "</span></td><td>" + x.t.gun + "</td><td>" + x.t.izin + "</td><td>" + saUzun(x.t.normal) +
               '</td><td class="mm">' + saUzun(x.t.mesai) + "</td><td>" + saUzun(x.t.tatilM) + "</td><td>" +
-              (x.t.gun ? '<span class="pill ' + (x.oy ? "ok" : "wait") + '">' + (x.oy ? "Onaylı" : "Bekliyor") + "</span>" : '<span class="muted">Kayıt yok</span>') +
+              ((x.t.gun || x.t.izin) ? '<span class="pill ' + (x.oy ? "ok" : "wait") + '">' + (x.oy ? "Onaylı" : "Bekliyor") + "</span>" : '<span class="muted">Kayıt yok</span>') +
               '</td><td><button class="btn sm" data-c="' + esc(x.c.id) + '" type="button">Aç</button></td></tr>';
           }).join("") +
-          "</tbody><tfoot><tr><td>Toplam</td><td>" + S.gun + "</td><td>" + saUzun(S.normal) + "</td><td>" + saUzun(S.mesai) + "</td><td>" + saUzun(S.tatilM) + "</td><td></td><td></td></tr></tfoot></table></div>" +
+          "</tbody><tfoot><tr><td>Toplam</td><td>" + S.gun + "</td><td>" + S.izin + "</td><td>" + saUzun(S.normal) + "</td><td>" + saUzun(S.mesai) + "</td><td>" + saUzun(S.tatilM) + "</td><td></td><td></td></tr></tfoot></table></div>" +
           '<div class="actions"><button class="btn pri" id="onz" type="button">Tüm çalışanlar için rapor önizleme</button></div>'
           : '<p class="muted">Henüz kayıtlı çalışan yok.</p>');
       var tb = app.querySelector("tbody");
@@ -332,13 +336,21 @@
     var row = e.target.closest(".row");
     if (!row || !st.profile || isControl() || e.target.disabled) return;
     var uid = st.user.id, k = row.dataset.k, D = st.data[uid] || (st.data[uid] = {});
-    var v = D[k] || { s: "", e: "", c: null };
+    var v = D[k] || { s: "", e: "", c: null, l: false };
     if (e.target.dataset.f) v[e.target.dataset.f] = e.target.value;
     if (e.target.dataset.c) v.c = e.target.dataset.c;
-    if (!v.s && !v.e && !v.c) delete D[k]; else D[k] = v;
-    var hol = st.holidays[k] || "", w = C.dayOfWeek(k), h = D[k] ? C.calc(k, v.s, v.e, hol, v.c) : null;
+    if (e.target.dataset.l) {
+      v.l = !!e.target.checked;
+      if (v.l) { v.s = ""; v.e = ""; v.c = null; }      // leave clears the times and the holiday choice
+      row.classList.toggle("izin-on", v.l);
+      Array.prototype.forEach.call(row.querySelectorAll('input[type="time"]'), function (i) { if (v.l) i.value = ""; i.disabled = v.l; });
+      Array.prototype.forEach.call(row.querySelectorAll('input[type="radio"]'), function (i) { if (v.l) i.checked = false; i.disabled = v.l; });
+    }
+    if (!v.s && !v.e && !v.c && !v.l) delete D[k]; else D[k] = v;
+    var hol = st.holidays[k] || "", w = C.dayOfWeek(k), h = D[k] ? C.calc(k, v.s, v.e, hol, v.c, !!v.l) : null;
     var n = row.querySelector('[data-o="n"]'), m = row.querySelector('[data-o="m"]');
-    n.textContent = h && h.normal ? sa(h.normal) : "–"; n.classList.toggle("e", !(h && h.normal));
+    if (h && h.izin) n.textContent = "İzinli"; else n.textContent = h && h.normal ? sa(h.normal) : "–";
+    n.classList.toggle("iz", !!(h && h.izin)); n.classList.toggle("e", !(h && (h.normal || h.izin)));
     m.textContent = h && h.mesai ? sa(h.mesai) : "–"; m.classList.toggle("e", !(h && h.mesai));
     var pk = row.querySelector(".pick"); if (pk) pk.hidden = !pickShown({ w: w, hol: hol, h: h, v: v });
     $("oz").innerHTML = ozet(totalsOf(rowsOf(uid)));
@@ -349,10 +361,12 @@
   function waMetni(uid) {
     var c = nameOf(uid), rows = rowsOf(uid), t = totalsOf(rows);
     var lines = rows.filter(function (x) { return x.h; }).map(function (x) {
+      if (x.h.izin) return x.d + " " + GUN[x.w] + " İzinli";
       return x.d + " " + GUN[x.w] + " " + x.v.s + "-" + x.v.e + " normal " + sa(x.h.normal) + " mesai " + sa(x.h.mesai);
     });
     return "Mesai raporu - " + c.full_name + " - " + AYLAR[st.m] + " " + st.y + "\n" + lines.join("\n") +
-      "\n\nNormal: " + saUzun(t.normal) + "\nMesai: " + saUzun(t.mesai) + " (pazar/tatil %100: " + saUzun(t.tatilM) + ")";
+      "\n\nNormal: " + saUzun(t.normal) + "\nMesai: " + saUzun(t.mesai) + " (pazar/tatil %100: " + saUzun(t.tatilM) + ")" +
+      "\nİzinli gün: " + t.izin;
   }
   function onizle(ids) {
     var ov = $("ov");
@@ -360,6 +374,10 @@
       var c = nameOf(id), g = rowsOf(id), t = totalsOf(g), oy = !!st.approved[id];
       var body = g.filter(function (x) { return x.h; }).map(function (x) {
         var weekday = x.w >= 1 && x.w <= 5;
+        if (x.h.izin) {
+          return '<tr class="' + (weekday ? "" : "we") + '"><td>' + pad(x.d) + "." + pad(st.m + 1) + "." + st.y + '</td><td class="l">' + GUNUZUN[x.w] +
+            (x.hol ? " · " + esc(x.hol) : "") + " · İzinli</td><td>–</td><td>–</td><td>–</td><td>–</td></tr>";
+        }
         return '<tr class="' + (weekday ? "" : "we") + '"><td>' + pad(x.d) + "." + pad(st.m + 1) + "." + st.y + '</td><td class="l">' + GUNUZUN[x.w] +
           (x.hol ? " · " + esc(x.hol) + (weekday ? " (" + (x.v.c === "mesai" ? "mesai" : "normal çalışma") + ")" : "") : "") +
           "</td><td>" + esc(x.v.s) + "</td><td>" + esc(x.v.e) + "</td><td>" + (x.h.normal ? sa(x.h.normal) : "–") + "</td><td>" + (x.h.mesai ? sa(x.h.mesai) : "–") + "</td></tr>";
@@ -368,7 +386,7 @@
         '<div class="meta"><span><b>' + esc(c.full_name) + "</b> (@" + esc(c.username) + ")</span><span>" + AYLAR[st.m] + " " + st.y + "</span><span>Durum: " + (oy ? "Onaylandı" : "Onay bekliyor") + "</span></div>" +
         '<table><thead><tr><th>Tarih</th><th class="l">Gün / not</th><th>Giriş</th><th>Çıkış</th><th>Normal</th><th>Mesai</th></tr></thead><tbody>' + body +
         '</tbody><tfoot><tr><td colspan="4" class="l">Toplam (' + t.gun + " gün)</td><td>" + saUzun(t.normal) + "</td><td>" + saUzun(t.mesai) + "</td></tr>" +
-        '<tr><td colspan="4" class="l">Bunun pazar / resmi tatil (%100) mesaisi</td><td></td><td>' + saUzun(t.tatilM) + "</td></tr></tfoot></table>" +
+        '<tr><td colspan="4" class="l">Bunun pazar / resmi tatil (%100) mesaisi</td><td></td><td>' + saUzun(t.tatilM) + '</td></tr><tr><td colspan="4" class="l">İzinli gün: ' + t.izin + "</td><td></td><td></td></tr></tfoot></table>" +
         '<p class="tol">Tolerans: 07.45 giriş ve 17.35 çıkışa kadar tolerans.</p>' +
         '<div class="sg"><div>Çalışan: ' + esc(c.full_name) + "</div><div>Kontrol onayı</div></div></div>";
     }).join("");

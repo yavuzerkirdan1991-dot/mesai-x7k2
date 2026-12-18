@@ -1,5 +1,5 @@
 // Caches only the static app shell (same-origin GET). Supabase / CDN / API requests are never touched.
-const CACHE = "mesai-sirket-v1";
+const CACHE = "mesai-sirket-v2";
 const FILES = ["./", "./index.html", "./styles.css", "./app.js", "./calc.js", "./manifest.webmanifest", "./icon-180.png", "./icon-512.png"];
 // config.js is intentionally NOT pre-cached so a changed key is picked up (network first below anyway).
 
